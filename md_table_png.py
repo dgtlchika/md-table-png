@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -208,12 +210,49 @@ _FONT_MONO_CANDIDATES = [
 ]
 
 
-def find_font(candidates: list[str], explicit: str | None) -> str | None:
+_USER_FONT_DIRS = [
+    Path.home() / ".local/share/fonts",
+    Path.home() / ".fonts",
+    Path.home() / "Library" / "Fonts",
+    Path("/usr/local/share/fonts"),
+]
+
+
+def _fc_match(family: str) -> str | None:
+    """fontconfig が使える環境では fc-match でフォントファイルを解決する。
+
+    fc-match が無い環境では何もしない（依存は Pillow のみという前提を守る）。
+    """
+    exe = shutil.which("fc-match")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run(
+            [exe, "-f", "%{file}", family],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    path = out.stdout.strip()
+    return path if path and Path(path).exists() else None
+
+
+def find_font(
+    candidates: list[str], explicit: str | None, fc_family: str | None = None
+) -> str | None:
     if explicit:
         return explicit
     for path in candidates:
         if Path(path).exists():
             return path
+    # ユーザー領域のフォント置き場（候補と同じファイル名で探す）
+    for directory in _USER_FONT_DIRS:
+        for path in candidates:
+            p = directory / Path(path).name
+            if p.exists():
+                return str(p)
+    if fc_family:
+        return _fc_match(fc_family)
     return None
 
 
@@ -225,13 +264,15 @@ class Fonts:
 
 
 def load_fonts(size: int, font_path: str | None, bold_path: str | None) -> Fonts:
-    regular_path = find_font(_FONT_CANDIDATES, font_path)
+    regular_path = find_font(_FONT_CANDIDATES, font_path, "Noto Sans CJK JP")
     if regular_path is None:
         raise SystemExit(
-            "フォントが見つかりません。--font でフォントファイル（.ttf/.ttc）を指定してください。"
+            "フォントが見つかりません。--font でフォントファイル（.ttf/.ttc）を指定するか、"
+            "日本語フォントをインストールしてください"
+            "（Debian/Ubuntu: fonts-noto-cjk、Fedora: google-noto-sans-cjk-fonts 等）。"
         )
-    bold_p = find_font(_FONT_BOLD_CANDIDATES, bold_path) or regular_path
-    mono_p = find_font(_FONT_MONO_CANDIDATES, None) or regular_path
+    bold_p = find_font(_FONT_BOLD_CANDIDATES, bold_path, "Noto Sans CJK JP:bold") or regular_path
+    mono_p = find_font(_FONT_MONO_CANDIDATES, None, "monospace") or regular_path
     return Fonts(
         regular=ImageFont.truetype(regular_path, size),
         bold=ImageFont.truetype(bold_p, size),

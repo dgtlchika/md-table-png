@@ -3,8 +3,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import md_table_png  # noqa: E402
 from md_table_png import (  # noqa: E402
     RenderOptions,
+    find_font,
     extract_tables,
     parse_inline,
     render_table,
@@ -71,3 +73,28 @@ def test_long_text_wraps():
     img = render_table(tables[0], RenderOptions(scale=1, max_col_width=200))
     # 折り返しで高さが1行分より大きくなる
     assert img.height > 80
+
+
+def test_find_font_explicit_wins():
+    assert find_font(["/nonexistent/x.ttf"], "/given/font.ttf") == "/given/font.ttf"
+
+
+def test_find_font_user_dir(tmp_path, monkeypatch):
+    font = tmp_path / "NotoSansCJK-Regular.ttc"
+    font.write_bytes(b"dummy")
+    monkeypatch.setattr(md_table_png, "_USER_FONT_DIRS", [tmp_path])
+    found = find_font(["/nonexistent-dir/NotoSansCJK-Regular.ttc"], None)
+    assert found == str(font)
+
+
+def test_find_font_fc_match_fallback(tmp_path, monkeypatch):
+    font = tmp_path / "fc.ttf"
+    font.write_bytes(b"dummy")
+    monkeypatch.setattr(md_table_png, "_USER_FONT_DIRS", [])
+    monkeypatch.setattr(md_table_png, "_fc_match", lambda family: str(font))
+    assert find_font(["/nonexistent/x.ttf"], None, "Noto Sans CJK JP") == str(font)
+
+
+def test_fc_match_absent(monkeypatch):
+    monkeypatch.setattr(md_table_png.shutil, "which", lambda name: None)
+    assert md_table_png._fc_match("Noto Sans CJK JP") is None
